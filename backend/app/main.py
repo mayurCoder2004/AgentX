@@ -1,10 +1,17 @@
+﻿from fastapi import FastAPI
 
-from fastapi import FastAPI
+from app.api.v1.routes.applications import router as applications_router
 
 app = FastAPI(
     title="AgentX API",
     description="Autonomous AI Engineering and Incident Response Platform",
     version="0.1.0",
+)
+
+# Register API routers
+app.include_router(
+    applications_router,
+    prefix="/api/v1"
 )
 
 
