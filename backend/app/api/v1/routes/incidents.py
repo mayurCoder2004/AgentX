@@ -1,4 +1,5 @@
 import logging
+from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.exc import SQLAlchemyError
@@ -7,9 +8,12 @@ from sqlalchemy.orm import Session
 from app.db.dependencies import get_db
 from app.models.application import Application
 from app.models.incident import Incident
+from app.models.investigation import Investigation
 from app.models.log_entry import LogEntry
 from app.schemas.incident import IncidentCreate, IncidentResponse
+from app.schemas.investigation import InvestigationResponse
 from app.schemas.log_entry import LogEntryCreate, LogEntryResponse
+from app.services.gemini_service import GeminiService
 
 
 logger = logging.getLogger(__name__)
@@ -165,3 +169,133 @@ def get_incident_logs(
     ).order_by(
         LogEntry.timestamp.asc()
     ).all()
+
+
+@router.post(
+    "/incidents/{incident_id}/investigate",
+    response_model=InvestigationResponse,
+    status_code=status.HTTP_201_CREATED
+)
+def investigate_incident(
+    incident_id: int,
+    db: Session = Depends(get_db)
+):
+    # 1. Fetch the incident
+    incident = db.query(Incident).filter(
+        Incident.id == incident_id
+    ).first()
+
+    if not incident:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Incident not found"
+        )
+
+    # 2. Fetch the incident's logs
+    logs = db.query(LogEntry).filter(
+        LogEntry.incident_id == incident_id
+    ).order_by(
+        LogEntry.timestamp.asc()
+    ).all()
+
+    # 3. Create an investigation record
+    investigation = Investigation(
+        incident_id=incident_id,
+        status="running",
+        started_at=datetime.now(timezone.utc),
+    )
+
+    incident.status = "investigating"
+
+    db.add(investigation)
+
+    try:
+        db.commit()
+        db.refresh(investigation)
+
+    except SQLAlchemyError as exc:
+        db.rollback()
+        logger.exception("Failed to create investigation record")
+
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Failed to start investigation"
+        ) from exc
+
+    # 4. Convert logs into dictionaries for Gemini
+    formatted_logs = [
+        {
+            "level": log.level,
+            "message": log.message,
+            "source": log.source,
+            "timestamp": log.timestamp.isoformat()
+            if log.timestamp else None,
+        }
+        for log in logs
+    ]
+
+    # 5. Run the AI investigation
+    try:
+        gemini_service = GeminiService()
+
+        ai_result = gemini_service.investigate_incident(
+            incident_title=incident.title,
+            incident_description=incident.description,
+            logs=formatted_logs,
+        )
+
+    except Exception as exc:
+        logger.exception(
+            "AI investigation failed for incident %s",
+            incident_id,
+        )
+
+        investigation.status = "failed"
+        investigation.completed_at = datetime.now(timezone.utc)
+
+        try:
+            db.commit()
+
+        except SQLAlchemyError:
+            db.rollback()
+            logger.exception(
+                "Failed to save investigation failure status"
+            )
+
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="AI investigation failed. Please try again later."
+        ) from exc
+
+    # 6. Save the AI results
+    investigation.root_cause = ai_result.root_cause
+    investigation.summary = ai_result.summary
+    investigation.confidence_score = ai_result.confidence_score
+
+    investigation.findings = [
+        finding.model_dump()
+        for finding in ai_result.findings
+    ]
+
+    investigation.recommendations = [
+        recommendation.model_dump()
+        for recommendation in ai_result.recommendations
+    ]
+
+    investigation.status = "completed"
+    investigation.completed_at = datetime.now(timezone.utc)
+
+    try:
+        db.commit()
+        db.refresh(investigation)
+
+    except SQLAlchemyError as exc:
+        db.rollback()
+        logger.exception("Failed to save AI investigation results")
+
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Failed to save investigation results"
+        ) from exc
+
+    return investigation

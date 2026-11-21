@@ -1,4 +1,4 @@
-﻿from sqlalchemy import (
+from sqlalchemy import (
     Column,
     Integer,
     String,
@@ -44,6 +44,7 @@ class Investigation(Base):
     )
 
     root_cause = Column(Text, nullable=True)
+    summary = Column(Text, nullable=True)
     confidence_score = Column(Integer, nullable=True)
 
     findings = Column(JSON, nullable=True)

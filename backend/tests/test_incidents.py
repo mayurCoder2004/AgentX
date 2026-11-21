@@ -1,3 +1,9 @@
+from app.models.investigation import Investigation
+from app.schemas.ai_investigation import (
+    AIInvestigationResponse,
+    InvestigationFinding,
+    InvestigationRecommendation,
+)
 def create_test_application(client):
     response = client.post(
         "/api/v1/applications/",
@@ -239,3 +245,131 @@ def test_get_all_incidents(client):
 
     assert response.status_code == 200
     assert len(response.json()) == 2
+
+
+def test_investigate_incident_success(client, monkeypatch):
+    application = create_test_application(client)
+
+    incident_response = client.post(
+        f"/api/v1/applications/{application['id']}/incidents",
+        json={
+            "title": "Payment API returning HTTP 500",
+            "description": "Database connection pool exhausted",
+            "severity": "critical",
+        },
+    )
+
+    incident_id = incident_response.json()["id"]
+
+    # Add logs to the incident
+    client.post(
+        f"/api/v1/incidents/{incident_id}/logs",
+        json={
+            "level": "ERROR",
+            "message": "Connection pool exhausted",
+            "source": "database.py",
+        },
+    )
+
+    # Mock Gemini response
+    mock_result = AIInvestigationResponse(
+        root_cause="Database connection pool exhaustion",
+        confidence_score=95,
+        summary="The payment service cannot acquire database connections.",
+        findings=[
+            InvestigationFinding(
+                finding="Connection pool is exhausted",
+                evidence="Connection pool exhausted log entry",
+            )
+        ],
+        recommendations=[
+            InvestigationRecommendation(
+                action="Increase connection pool capacity",
+                reason="More connections may handle the current load",
+            )
+        ],
+    )
+
+    def mock_investigate(self, **kwargs):
+        return mock_result
+
+    monkeypatch.setattr(
+        "app.api.v1.routes.incidents.GeminiService.investigate_incident",
+        mock_investigate,
+    )
+
+    # Trigger investigation
+    response = client.post(
+        f"/api/v1/incidents/{incident_id}/investigate"
+    )
+
+    assert response.status_code == 201
+
+    data = response.json()
+
+    assert data["incident_id"] == incident_id
+    assert data["status"] == "completed"
+    assert data["root_cause"] == "Database connection pool exhaustion"
+    assert data["confidence_score"] == 95
+    assert data["summary"] == "The payment service cannot acquire database connections."
+    assert len(data["findings"]) == 1
+    assert len(data["recommendations"]) == 1
+
+    # Verify incident status changed
+    incident_check = client.get(
+        f"/api/v1/incidents/{incident_id}"
+    )
+
+    assert incident_check.json()["status"] == "investigating"
+
+def test_investigate_nonexistent_incident(client):
+    response = client.post(
+        "/api/v1/incidents/999/investigate"
+    )
+
+    assert response.status_code == 404
+    assert response.json()["detail"] == "Incident not found"
+
+def test_investigate_incident_gemini_failure(client, monkeypatch):
+    application = create_test_application(client)
+
+    incident_response = client.post(
+        f"/api/v1/applications/{application['id']}/incidents",
+        json={
+            "title": "Payment API failure",
+            "description": "Payments are failing",
+            "severity": "critical",
+        },
+    )
+
+    incident_id = incident_response.json()["id"]
+
+    def mock_investigate(self, **kwargs):
+        raise RuntimeError("Simulated Gemini API failure")
+
+    monkeypatch.setattr(
+        "app.api.v1.routes.incidents.GeminiService.investigate_incident",
+        mock_investigate,
+    )
+
+    response = client.post(
+        f"/api/v1/incidents/{incident_id}/investigate"
+    )
+
+    assert response.status_code == 502
+    assert response.json()["detail"] == (
+        "AI investigation failed. Please try again later."
+    )
+
+    # Verify the failed investigation was persisted
+    db = client.testing_session()
+    investigation = db.query(Investigation).filter(
+        Investigation.incident_id == incident_id
+    ).first()
+
+    assert investigation is not None
+    assert investigation.status == "failed"
+    assert investigation.started_at is not None
+    assert investigation.completed_at is not None
+
+    db.close()

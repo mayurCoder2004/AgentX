@@ -40,6 +40,7 @@ def client():
 
     try:
         with TestClient(fastapi_app) as test_client:
+            test_client.testing_session = TestingSessionLocal
             yield test_client
     finally:
         fastapi_app.dependency_overrides.clear()
