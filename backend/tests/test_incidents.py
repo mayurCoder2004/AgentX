@@ -373,3 +373,155 @@ def test_investigate_incident_gemini_failure(client, monkeypatch):
     assert investigation.completed_at is not None
 
     db.close()
+
+def test_get_incident_investigations_empty(client):
+    application = create_test_application(client)
+
+    incident_response = client.post(
+        f"/api/v1/applications/{application['id']}/incidents",
+        json={
+            "title": "Database timeout",
+            "severity": "high",
+        },
+    )
+
+    incident_id = incident_response.json()["id"]
+
+    response = client.get(
+        f"/api/v1/incidents/{incident_id}/investigations"
+    )
+
+    assert response.status_code == 200
+    assert response.json() == []
+
+def test_get_incident_investigations_not_found(client):
+    response = client.get(
+        "/api/v1/incidents/999999/investigations"
+    )
+
+    assert response.status_code == 404
+    assert response.json()["detail"] == "Incident not found"
+
+def test_get_incident_investigations_with_records(client):
+    application = create_test_application(client)
+
+    incident_response = client.post(
+        f"/api/v1/applications/{application['id']}/incidents",
+        json={
+            "title": "Database timeout",
+            "severity": "high",
+        },
+    )
+
+    incident_id = incident_response.json()["id"]
+
+    # Insert an investigation directly into the test database
+    db = client.testing_session()
+
+    investigation = Investigation(
+        incident_id=incident_id,
+        status="completed",
+        root_cause="Database connection pool exhausted",
+        summary="Connections were not released properly.",
+        confidence_score=95,
+        findings=[
+            {
+                "finding": "Connection pool reached its limit",
+                "evidence": "Timeout errors in logs",
+            }
+        ],
+        recommendations=[
+            {
+                "action": "Increase connection pool size",
+                "reason": "Reduce connection exhaustion",
+            }
+        ],
+    )
+
+    db.add(investigation)
+    db.commit()
+    db.refresh(investigation)
+
+    investigation_id = investigation.id
+    db.close()
+
+    # Retrieve investigation history through the API
+    response = client.get(
+        f"/api/v1/incidents/{incident_id}/investigations"
+    )
+
+    assert response.status_code == 200
+
+    investigations = response.json()
+    assert len(investigations) == 1
+    assert investigations[0]["id"] == investigation_id
+    assert investigations[0]["status"] == "completed"
+    assert investigations[0]["root_cause"] == "Database connection pool exhausted"
+    assert investigations[0]["confidence_score"] == 95
+    assert investigations[0]["findings"][0]["finding"] == "Connection pool reached its limit"
+
+def test_get_investigation_by_id(client):
+    application = create_test_application(client)
+
+    incident_response = client.post(
+        f"/api/v1/applications/{application['id']}/incidents",
+        json={
+            "title": "Database timeout",
+            "severity": "high",
+        },
+    )
+
+    incident_id = incident_response.json()["id"]
+
+    db = client.testing_session()
+
+    investigation = Investigation(
+        incident_id=incident_id,
+        status="completed",
+        root_cause="Database connection pool exhausted",
+        summary="Connections were not released properly.",
+        confidence_score=95,
+        findings=[
+            {
+                "finding": "Connection pool reached its limit",
+                "evidence": "Timeout errors in logs",
+            }
+        ],
+        recommendations=[
+            {
+                "action": "Increase connection pool size",
+                "reason": "Reduce connection exhaustion",
+            }
+        ],
+    )
+
+    db.add(investigation)
+    db.commit()
+    db.refresh(investigation)
+
+    investigation_id = investigation.id
+    db.close()
+
+    response = client.get(
+        f"/api/v1/investigations/{investigation_id}"
+    )
+
+    assert response.status_code == 200
+    data = response.json()
+
+    assert data["id"] == investigation_id
+    assert data["incident_id"] == incident_id
+    assert data["status"] == "completed"
+    assert data["root_cause"] == "Database connection pool exhausted"
+    assert data["confidence_score"] == 95
+    assert data["summary"] == "Connections were not released properly."
+    assert data["findings"][0]["finding"] == "Connection pool reached its limit"
+    assert data["recommendations"][0]["action"] == "Increase connection pool size"
+
+def test_get_investigation_not_found(client):
+    response = client.get(
+        "/api/v1/investigations/999999"
+    )
+
+    assert response.status_code == 404
+    assert response.json()["detail"] == "Investigation not found"

@@ -299,3 +299,51 @@ def investigate_incident(
         ) from exc
 
     return investigation
+
+@router.get(
+    "/incidents/{incident_id}/investigations",
+    response_model=list[InvestigationResponse]
+)
+def get_incident_investigations(
+    incident_id: int,
+    db: Session = Depends(get_db)
+):
+    # Verify that the incident exists
+    incident = db.query(Incident).filter(
+        Incident.id == incident_id
+    ).first()
+
+    if not incident:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Incident not found"
+        )
+
+    # Fetch investigation history, newest first
+    investigations = db.query(Investigation).filter(
+        Investigation.incident_id == incident_id
+    ).order_by(
+        Investigation.created_at.desc()
+    ).all()
+
+    return investigations
+
+@router.get(
+    "/investigations/{investigation_id}",
+    response_model=InvestigationResponse
+)
+def get_investigation(
+    investigation_id: int,
+    db: Session = Depends(get_db)
+):
+    investigation = db.query(Investigation).filter(
+        Investigation.id == investigation_id
+    ).first()
+
+    if not investigation:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Investigation not found"
+        )
+
+    return investigation
