@@ -1,4 +1,9 @@
-from pydantic import BaseModel, Field
+﻿from pydantic import BaseModel, Field
+
+from app.schemas.ai_investigation import (
+    InvestigationFinding,
+    InvestigationRecommendation,
+)
 
 
 class RCAResponse(BaseModel):
@@ -12,8 +17,16 @@ class RCAResponse(BaseModel):
         description="Confidence in the identified root cause, from 0 to 100"
     )
 
+    summary: str = Field(
+        description="A concise summary of the root cause analysis"
+    )
+
     evidence: list[str] = Field(
         description="Specific incident or log evidence supporting the root cause"
+    )
+
+    findings: list[InvestigationFinding] = Field(
+        description="Technical findings supported by specific evidence"
     )
 
     alternative_hypotheses: list[str] = Field(
@@ -22,4 +35,8 @@ class RCAResponse(BaseModel):
 
     missing_information: list[str] = Field(
         description="Additional information needed to confirm the root cause"
+    )
+
+    recommendations: list[InvestigationRecommendation] = Field(
+        description="Safe recommended steps to investigate or address the incident"
     )

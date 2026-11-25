@@ -1,4 +1,4 @@
-import logging
+﻿import logging
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, status
@@ -13,7 +13,7 @@ from app.models.log_entry import LogEntry
 from app.schemas.incident import IncidentCreate, IncidentResponse, IncidentStatusUpdate
 from app.schemas.investigation import InvestigationResponse
 from app.schemas.log_entry import LogEntryCreate, LogEntryResponse
-from app.services.gemini_service import GeminiService
+from app.agents.rca_agent import RCAAgent
 
 
 logger = logging.getLogger(__name__)
@@ -236,9 +236,9 @@ def investigate_incident(
 
     # 5. Run the AI investigation
     try:
-        gemini_service = GeminiService()
+        rca_agent = RCAAgent()
 
-        ai_result = gemini_service.investigate_incident(
+        ai_result = rca_agent.analyze(
             incident_title=incident.title,
             incident_description=incident.description,
             logs=formatted_logs,

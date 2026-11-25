@@ -1,9 +1,9 @@
-from app.models.investigation import Investigation
+﻿from app.models.investigation import Investigation
 from app.schemas.ai_investigation import (
-    AIInvestigationResponse,
     InvestigationFinding,
     InvestigationRecommendation,
 )
+from app.schemas.rca import RCAResponse
 def create_test_application(client):
     response = client.post(
         "/api/v1/applications/",
@@ -271,17 +271,20 @@ def test_investigate_incident_success(client, monkeypatch):
         },
     )
 
-    # Mock Gemini response
-    mock_result = AIInvestigationResponse(
+    # Mock RCA Agent response
+    mock_result = RCAResponse(
         root_cause="Database connection pool exhaustion",
         confidence_score=95,
         summary="The payment service cannot acquire database connections.",
+        evidence=["Connection pool exhausted log entry"],
         findings=[
             InvestigationFinding(
                 finding="Connection pool is exhausted",
                 evidence="Connection pool exhausted log entry",
             )
         ],
+        alternative_hypotheses=["Long-running database queries"],
+        missing_information=["Database connection utilization metrics"],
         recommendations=[
             InvestigationRecommendation(
                 action="Increase connection pool capacity",
@@ -290,12 +293,12 @@ def test_investigate_incident_success(client, monkeypatch):
         ],
     )
 
-    def mock_investigate(self, **kwargs):
+    def mock_analyze(self, **kwargs):
         return mock_result
 
     monkeypatch.setattr(
-        "app.api.v1.routes.incidents.GeminiService.investigate_incident",
-        mock_investigate,
+        "app.api.v1.routes.incidents.RCAAgent.analyze",
+        mock_analyze,
     )
 
     # Trigger investigation
@@ -344,12 +347,12 @@ def test_investigate_incident_gemini_failure(client, monkeypatch):
 
     incident_id = incident_response.json()["id"]
 
-    def mock_investigate(self, **kwargs):
-        raise RuntimeError("Simulated Gemini API failure")
+    def mock_analyze(self, **kwargs):
+        raise RuntimeError("Simulated RCA Agent failure")
 
     monkeypatch.setattr(
-        "app.api.v1.routes.incidents.GeminiService.investigate_incident",
-        mock_investigate,
+        "app.api.v1.routes.incidents.RCAAgent.analyze",
+        mock_analyze,
     )
 
     response = client.post(
