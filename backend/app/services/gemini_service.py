@@ -1,4 +1,4 @@
-import os
+﻿import os
 from pathlib import Path
 
 from dotenv import load_dotenv
@@ -8,10 +8,7 @@ from google.genai import types
 from app.schemas.ai_investigation import AIInvestigationResponse
 
 
-# Locate the AgentX root directory
 ROOT_DIR = Path(__file__).resolve().parents[3]
-
-# Load environment variables from AgentX/.env
 load_dotenv(ROOT_DIR / ".env")
 
 
@@ -30,6 +27,27 @@ class GeminiService:
             "GEMINI_MODEL",
             "gemini-3.5-flash-lite"
         )
+
+    def generate_structured_response(
+        self,
+        prompt: str,
+        response_schema: type,
+        error_message: str = "Gemini returned an empty or invalid structured response",
+    ):
+        response = self.client.models.generate_content(
+            model=self.model,
+            contents=prompt,
+            config=types.GenerateContentConfig(
+                response_mime_type="application/json",
+                response_schema=response_schema,
+                temperature=0.2,
+            ),
+        )
+
+        if response.parsed is None:
+            raise RuntimeError(error_message)
+
+        return response.parsed
 
     def investigate_incident(
         self,
@@ -72,19 +90,9 @@ LOGS:
 Analyze the incident and return a structured investigation.
 """
 
-        response = self.client.models.generate_content(
-            model=self.model,
-            contents=prompt,
-            config=types.GenerateContentConfig(
-                response_mime_type="application/json",
-                response_schema=AIInvestigationResponse,
-                temperature=0.2,
-            ),
+        return self.generate_structured_response(
+            prompt,
+            AIInvestigationResponse,
+            error_message="Gemini returned an empty or invalid investigation response",
         )
 
-        if response.parsed is None:
-            raise RuntimeError(
-                "Gemini returned an empty or invalid investigation response"
-            )
-
-        return response.parsed
