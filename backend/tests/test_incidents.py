@@ -525,3 +525,183 @@ def test_get_investigation_not_found(client):
 
     assert response.status_code == 404
     assert response.json()["detail"] == "Investigation not found"
+
+def test_update_incident_status_open_to_investigating(client):
+    application = create_test_application(client)
+
+    incident_response = client.post(
+        f"/api/v1/applications/{application['id']}/incidents",
+        json={
+            "title": "Database timeout",
+            "severity": "high",
+        },
+    )
+
+    incident_id = incident_response.json()["id"]
+
+    response = client.patch(
+        f"/api/v1/incidents/{incident_id}/status",
+        json={"status": "investigating"},
+    )
+
+    assert response.status_code == 200
+    assert response.json()["status"] == "investigating"
+
+def test_update_incident_status_investigating_to_resolved(client):
+    application = create_test_application(client)
+
+    incident_response = client.post(
+        f"/api/v1/applications/{application['id']}/incidents",
+        json={
+            "title": "Payment service failure",
+            "severity": "critical",
+        },
+    )
+
+    incident_id = incident_response.json()["id"]
+
+    # First transition: open -> investigating
+    client.patch(
+        f"/api/v1/incidents/{incident_id}/status",
+        json={"status": "investigating"},
+    )
+
+    # Second transition: investigating -> resolved
+    response = client.patch(
+        f"/api/v1/incidents/{incident_id}/status",
+        json={"status": "resolved"},
+    )
+
+    assert response.status_code == 200
+    assert response.json()["status"] == "resolved"
+
+def test_reopen_resolved_incident(client):
+    application = create_test_application(client)
+
+    incident_response = client.post(
+        f"/api/v1/applications/{application['id']}/incidents",
+        json={
+            "title": "Payment service failure",
+            "severity": "critical",
+        },
+    )
+
+    incident_id = incident_response.json()["id"]
+
+    # open -> investigating
+    client.patch(
+        f"/api/v1/incidents/{incident_id}/status",
+        json={"status": "investigating"},
+    )
+
+    # investigating -> resolved
+    client.patch(
+        f"/api/v1/incidents/{incident_id}/status",
+        json={"status": "resolved"},
+    )
+
+    # resolved -> open
+    response = client.patch(
+        f"/api/v1/incidents/{incident_id}/status",
+        json={"status": "open"},
+    )
+
+    assert response.status_code == 200
+    assert response.json()["status"] == "open"
+
+def test_reject_invalid_incident_status_transition(client):
+    application = create_test_application(client)
+
+    incident_response = client.post(
+        f"/api/v1/applications/{application['id']}/incidents",
+        json={
+            "title": "Database failure",
+            "severity": "high",
+        },
+    )
+
+    incident_id = incident_response.json()["id"]
+
+    response = client.patch(
+        f"/api/v1/incidents/{incident_id}/status",
+        json={"status": "resolved"},
+    )
+
+    assert response.status_code == 400
+    assert response.json()["detail"] == (
+        "Cannot transition incident from 'open' to 'resolved'"
+    )
+
+def test_closed_incident_cannot_be_reopened(client):
+    application = create_test_application(client)
+
+    incident_response = client.post(
+        f"/api/v1/applications/{application['id']}/incidents",
+        json={
+            "title": "Payment service failure",
+            "severity": "critical",
+        },
+    )
+
+    incident_id = incident_response.json()["id"]
+
+    # open -> investigating
+    client.patch(
+        f"/api/v1/incidents/{incident_id}/status",
+        json={"status": "investigating"},
+    )
+
+    # investigating -> resolved
+    client.patch(
+        f"/api/v1/incidents/{incident_id}/status",
+        json={"status": "resolved"},
+    )
+
+    # resolved -> closed
+    close_response = client.patch(
+        f"/api/v1/incidents/{incident_id}/status",
+        json={"status": "closed"},
+    )
+
+    assert close_response.status_code == 200
+    assert close_response.json()["status"] == "closed"
+
+    # closed -> open should be rejected
+    reopen_response = client.patch(
+        f"/api/v1/incidents/{incident_id}/status",
+        json={"status": "open"},
+    )
+
+    assert reopen_response.status_code == 400
+    assert reopen_response.json()["detail"] == (
+        "Cannot transition incident from 'closed' to 'open'"
+    )
+
+def test_update_incident_with_invalid_status_value(client):
+    application = create_test_application(client)
+
+    incident_response = client.post(
+        f"/api/v1/applications/{application['id']}/incidents",
+        json={
+            "title": "Database failure",
+            "severity": "high",
+        },
+    )
+
+    incident_id = incident_response.json()["id"]
+
+    response = client.patch(
+        f"/api/v1/incidents/{incident_id}/status",
+        json={"status": "pending"},
+    )
+
+    assert response.status_code == 422
+
+def test_update_status_for_nonexistent_incident(client):
+    response = client.patch(
+        "/api/v1/incidents/999999/status",
+        json={"status": "investigating"},
+    )
+
+    assert response.status_code == 404
+    assert response.json()["detail"] == "Incident not found"

@@ -10,7 +10,7 @@ from app.models.application import Application
 from app.models.incident import Incident
 from app.models.investigation import Investigation
 from app.models.log_entry import LogEntry
-from app.schemas.incident import IncidentCreate, IncidentResponse
+from app.schemas.incident import IncidentCreate, IncidentResponse, IncidentStatusUpdate
 from app.schemas.investigation import InvestigationResponse
 from app.schemas.log_entry import LogEntryCreate, LogEntryResponse
 from app.services.gemini_service import GeminiService
@@ -347,3 +347,58 @@ def get_investigation(
         )
 
     return investigation
+
+ALLOWED_STATUS_TRANSITIONS = {
+    "open": {"investigating", "closed"},
+    "investigating": {"resolved", "open"},
+    "resolved": {"open", "closed"},
+    "closed": set(),
+}
+
+
+@router.patch(
+    "/incidents/{incident_id}/status",
+    response_model=IncidentResponse
+)
+def update_incident_status(
+    incident_id: int,
+    status_data: IncidentStatusUpdate,
+    db: Session = Depends(get_db)
+):
+    incident = db.query(Incident).filter(
+        Incident.id == incident_id
+    ).first()
+
+    if not incident:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Incident not found"
+        )
+
+    allowed_statuses = ALLOWED_STATUS_TRANSITIONS[incident.status]
+
+    if status_data.status not in allowed_statuses:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=(
+                f"Cannot transition incident from "
+                f"'{incident.status}' to '{status_data.status}'"
+            )
+        )
+
+    incident.status = status_data.status
+
+    try:
+        db.commit()
+        db.refresh(incident)
+
+    except SQLAlchemyError as exc:
+        db.rollback()
+        logger.exception("Failed to update incident status")
+
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Failed to update incident status"
+        ) from exc
+
+    return incident

@@ -24,3 +24,8 @@ class IncidentResponse(BaseModel):
     updated_at: datetime
 
     model_config = ConfigDict(from_attributes=True)
+
+class IncidentStatusUpdate(BaseModel):
+    status: str = Field(
+        pattern="^(open|investigating|resolved|closed)$"
+    )
