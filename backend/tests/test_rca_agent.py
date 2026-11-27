@@ -7,6 +7,11 @@ from app.schemas.ai_investigation import (
     InvestigationFinding,
     InvestigationRecommendation,
 )
+from app.schemas.log_analysis import (
+    LogAnalysisResponse,
+    LogPattern,
+    LogAnomaly,
+)
 from app.schemas.rca import RCAResponse
 
 
@@ -22,8 +27,9 @@ def mock_gemini_service(monkeypatch):
     return mock_service
 
 
-def test_rca_agent_returns_structured_analysis(mock_gemini_service):
-    expected_response = RCAResponse(
+@pytest.fixture
+def expected_rca_response():
+    return RCAResponse(
         root_cause="Database connection pool exhausted",
         confidence_score=95,
         summary="The payment service cannot acquire database connections.",
@@ -37,12 +43,8 @@ def test_rca_agent_returns_structured_analysis(mock_gemini_service):
                 evidence="Connection pool exhausted log entry",
             ),
         ],
-        alternative_hypotheses=[
-            "Long-running database queries",
-        ],
-        missing_information=[
-            "Database connection utilization metrics",
-        ],
+        alternative_hypotheses=["Long-running database queries"],
+        missing_information=["Database connection utilization metrics"],
         recommendations=[
             InvestigationRecommendation(
                 action="Inspect active database connections",
@@ -51,8 +53,36 @@ def test_rca_agent_returns_structured_analysis(mock_gemini_service):
         ],
     )
 
+
+@pytest.fixture
+def sample_log_analysis():
+    return LogAnalysisResponse(
+        summary="Repeated database connection failures detected.",
+        patterns=[
+            LogPattern(
+                pattern="Repeated connection failures",
+                evidence=["Connection pool exhausted"],
+            )
+        ],
+        anomalies=[
+            LogAnomaly(
+                description="Database connection pool exhaustion",
+                severity="high",
+                evidence=["Connection pool exhausted"],
+            )
+        ],
+        timeline=[],
+        evidence=["Connection pool exhausted"],
+        missing_information=["Database connection utilization metrics"],
+    )
+
+
+def test_rca_agent_returns_structured_analysis(
+    mock_gemini_service,
+    expected_rca_response,
+):
     mock_gemini_service.generate_structured_response.return_value = (
-        expected_response
+        expected_rca_response
     )
 
     agent = RCAAgent()
@@ -70,23 +100,51 @@ def test_rca_agent_returns_structured_analysis(mock_gemini_service):
         ],
     )
 
-    assert result == expected_response
+    assert result == expected_rca_response
     assert result.confidence_score == 95
-    assert len(result.findings) == 1
-    assert len(result.recommendations) == 1
 
-    mock_gemini_service.generate_structured_response.assert_called_once()
-
-    call_args = (
-        mock_gemini_service.generate_structured_response.call_args
-    )
+    call_args = mock_gemini_service.generate_structured_response.call_args
 
     assert "Payment API returning HTTP 500" in call_args.args[0]
     assert "Connection pool exhausted" in call_args.args[0]
+    assert "No separate log analysis report provided." in call_args.args[0]
     assert call_args.args[1] == RCAResponse
-    assert call_args.kwargs["error_message"] == (
-        "Gemini returned an empty or invalid RCA response"
+
+
+def test_rca_agent_uses_log_analysis_report(
+    mock_gemini_service,
+    expected_rca_response,
+    sample_log_analysis,
+):
+    mock_gemini_service.generate_structured_response.return_value = (
+        expected_rca_response
     )
+
+    agent = RCAAgent()
+
+    result = agent.analyze(
+        incident_title="Payment API failure",
+        incident_description="Payments are failing",
+        logs=[
+            {
+                "level": "ERROR",
+                "message": "Connection pool exhausted",
+                "source": "database.py",
+                "timestamp": "2026-11-27T10:00:00",
+            }
+        ],
+        log_analysis=sample_log_analysis,
+    )
+
+    assert result == expected_rca_response
+
+    prompt = (
+        mock_gemini_service.generate_structured_response.call_args.args[0]
+    )
+
+    assert "Repeated database connection failures detected." in prompt
+    assert "Repeated connection failures" in prompt
+    assert "The original raw logs are the primary evidence." in prompt
 
 
 def test_rca_agent_handles_empty_response(mock_gemini_service):

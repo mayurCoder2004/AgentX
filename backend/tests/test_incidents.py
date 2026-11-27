@@ -1,4 +1,4 @@
-﻿from app.models.investigation import Investigation
+from app.models.investigation import Investigation
 from app.schemas.ai_investigation import (
     InvestigationFinding,
     InvestigationRecommendation,
@@ -294,10 +294,13 @@ def test_investigate_incident_success(client, monkeypatch):
     )
 
     def mock_analyze(self, **kwargs):
-        return mock_result
+        return {
+            "log_analysis": None,
+            "rca": mock_result,
+        }
 
     monkeypatch.setattr(
-        "app.api.v1.routes.incidents.RCAAgent.analyze",
+        "app.api.v1.routes.incidents.InvestigationWorkflow.run",
         mock_analyze,
     )
 
@@ -351,7 +354,7 @@ def test_investigate_incident_gemini_failure(client, monkeypatch):
         raise RuntimeError("Simulated RCA Agent failure")
 
     monkeypatch.setattr(
-        "app.api.v1.routes.incidents.RCAAgent.analyze",
+        "app.api.v1.routes.incidents.InvestigationWorkflow.run",
         mock_analyze,
     )
 

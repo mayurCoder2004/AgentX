@@ -1,4 +1,4 @@
-﻿import logging
+import logging
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, status
@@ -13,7 +13,7 @@ from app.models.log_entry import LogEntry
 from app.schemas.incident import IncidentCreate, IncidentResponse, IncidentStatusUpdate
 from app.schemas.investigation import InvestigationResponse
 from app.schemas.log_entry import LogEntryCreate, LogEntryResponse
-from app.agents.rca_agent import RCAAgent
+from app.workflows.investigation_workflow import InvestigationWorkflow
 
 
 logger = logging.getLogger(__name__)
@@ -236,13 +236,15 @@ def investigate_incident(
 
     # 5. Run the AI investigation
     try:
-        rca_agent = RCAAgent()
+        workflow = InvestigationWorkflow()
 
-        ai_result = rca_agent.analyze(
+        workflow_result = workflow.run(
             incident_title=incident.title,
             incident_description=incident.description,
             logs=formatted_logs,
         )
+
+        ai_result = workflow_result["rca"]
 
     except Exception as exc:
         logger.exception(
