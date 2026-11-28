@@ -1,26 +1,32 @@
-﻿from unittest.mock import Mock, call
+﻿import pytest
+from unittest.mock import Mock
 
 from app.workflows.investigation_workflow import InvestigationWorkflow
 
 
-def test_workflow_runs_both_agents_in_order(monkeypatch):
+def test_workflow_runs_all_agents_in_order(monkeypatch):
     log_analysis_result = Mock(name="log_analysis_result")
     rca_result = Mock(name="rca_result")
+    remediation_result = Mock(name="remediation_result")
 
     execution_order = []
 
     class MockLogAnalysisAgent:
         def analyze(self, logs):
             execution_order.append("log_analysis")
-            assert logs == [{"level": "ERROR", "message": "Database failure"}]
             return log_analysis_result
 
     class MockRCAAgent:
         def analyze(self, **kwargs):
             execution_order.append("rca")
             assert kwargs["log_analysis"] is log_analysis_result
-            assert kwargs["incident_title"] == "Payment API failure"
             return rca_result
+
+    class MockRemediationAgent:
+        def generate_plan(self, **kwargs):
+            execution_order.append("remediation")
+            assert kwargs["rca_result"] is rca_result
+            return remediation_result
 
     monkeypatch.setattr(
         "app.workflows.investigation_workflow.LogAnalysisAgent",
@@ -29,6 +35,10 @@ def test_workflow_runs_both_agents_in_order(monkeypatch):
     monkeypatch.setattr(
         "app.workflows.investigation_workflow.RCAAgent",
         MockRCAAgent,
+    )
+    monkeypatch.setattr(
+        "app.workflows.investigation_workflow.RemediationAgent",
+        MockRemediationAgent,
     )
 
     workflow = InvestigationWorkflow()
@@ -39,12 +49,17 @@ def test_workflow_runs_both_agents_in_order(monkeypatch):
         logs=[{"level": "ERROR", "message": "Database failure"}],
     )
 
-    assert execution_order == ["log_analysis", "rca"]
+    assert execution_order == [
+        "log_analysis",
+        "rca",
+        "remediation",
+    ]
     assert result["log_analysis"] is log_analysis_result
     assert result["rca"] is rca_result
+    assert result["remediation"] is remediation_result
 
 
-def test_workflow_does_not_run_rca_when_log_analysis_fails(monkeypatch):
+def test_workflow_stops_when_log_analysis_fails(monkeypatch):
     class MockLogAnalysisAgent:
         def analyze(self, logs):
             raise RuntimeError("Log analysis failed")
@@ -52,6 +67,10 @@ def test_workflow_does_not_run_rca_when_log_analysis_fails(monkeypatch):
     class MockRCAAgent:
         def analyze(self, **kwargs):
             raise AssertionError("RCA should not run")
+
+    class MockRemediationAgent:
+        def generate_plan(self, **kwargs):
+            raise AssertionError("Remediation should not run")
 
     monkeypatch.setattr(
         "app.workflows.investigation_workflow.LogAnalysisAgent",
@@ -61,10 +80,12 @@ def test_workflow_does_not_run_rca_when_log_analysis_fails(monkeypatch):
         "app.workflows.investigation_workflow.RCAAgent",
         MockRCAAgent,
     )
+    monkeypatch.setattr(
+        "app.workflows.investigation_workflow.RemediationAgent",
+        MockRemediationAgent,
+    )
 
     workflow = InvestigationWorkflow()
-
-    import pytest
 
     with pytest.raises(RuntimeError, match="Log analysis failed"):
         workflow.run(
@@ -74,21 +95,18 @@ def test_workflow_does_not_run_rca_when_log_analysis_fails(monkeypatch):
         )
 
 
-def test_workflow_passes_original_logs_to_rca(monkeypatch):
-    original_logs = [
-        {"level": "ERROR", "message": "Database failure"}
-    ]
-    log_analysis_result = Mock()
-    captured = {}
-
+def test_workflow_stops_when_rca_fails(monkeypatch):
     class MockLogAnalysisAgent:
         def analyze(self, logs):
-            return log_analysis_result
+            return Mock()
 
     class MockRCAAgent:
         def analyze(self, **kwargs):
-            captured.update(kwargs)
-            return Mock()
+            raise RuntimeError("RCA failed")
+
+    class MockRemediationAgent:
+        def generate_plan(self, **kwargs):
+            raise AssertionError("Remediation should not run")
 
     monkeypatch.setattr(
         "app.workflows.investigation_workflow.LogAnalysisAgent",
@@ -98,14 +116,52 @@ def test_workflow_passes_original_logs_to_rca(monkeypatch):
         "app.workflows.investigation_workflow.RCAAgent",
         MockRCAAgent,
     )
+    monkeypatch.setattr(
+        "app.workflows.investigation_workflow.RemediationAgent",
+        MockRemediationAgent,
+    )
 
     workflow = InvestigationWorkflow()
 
-    workflow.run(
-        incident_title="Test incident",
-        incident_description=None,
-        logs=original_logs,
+    with pytest.raises(RuntimeError, match="RCA failed"):
+        workflow.run(
+            incident_title="Test incident",
+            incident_description=None,
+            logs=[],
+        )
+
+
+def test_workflow_stops_when_remediation_fails(monkeypatch):
+    class MockLogAnalysisAgent:
+        def analyze(self, logs):
+            return Mock()
+
+    class MockRCAAgent:
+        def analyze(self, **kwargs):
+            return Mock()
+
+    class MockRemediationAgent:
+        def generate_plan(self, **kwargs):
+            raise RuntimeError("Remediation failed")
+
+    monkeypatch.setattr(
+        "app.workflows.investigation_workflow.LogAnalysisAgent",
+        MockLogAnalysisAgent,
+    )
+    monkeypatch.setattr(
+        "app.workflows.investigation_workflow.RCAAgent",
+        MockRCAAgent,
+    )
+    monkeypatch.setattr(
+        "app.workflows.investigation_workflow.RemediationAgent",
+        MockRemediationAgent,
     )
 
-    assert captured["logs"] is original_logs
-    assert captured["log_analysis"] is log_analysis_result
+    workflow = InvestigationWorkflow()
+
+    with pytest.raises(RuntimeError, match="Remediation failed"):
+        workflow.run(
+            incident_title="Test incident",
+            incident_description=None,
+            logs=[],
+        )

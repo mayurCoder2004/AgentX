@@ -1,5 +1,6 @@
-from sqlalchemy import (
+﻿from sqlalchemy import (
     Column,
+    Boolean,
     Integer,
     String,
     Text,
@@ -49,6 +50,16 @@ class Investigation(Base):
 
     findings = Column(JSON, nullable=True)
     recommendations = Column(JSON, nullable=True)
+
+    remediation_summary = Column(Text, nullable=True)
+    remediation_actions = Column(JSON, nullable=True)
+    safety_notes = Column(JSON, nullable=True)
+    requires_human_approval = Column(
+        Boolean,
+        nullable=False,
+        default=True,
+        server_default="true",
+    )
 
     started_at = Column(
         DateTime(timezone=True),

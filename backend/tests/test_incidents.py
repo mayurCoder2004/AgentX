@@ -1,9 +1,10 @@
-from app.models.investigation import Investigation
+﻿from app.models.investigation import Investigation
 from app.schemas.ai_investigation import (
     InvestigationFinding,
     InvestigationRecommendation,
 )
 from app.schemas.rca import RCAResponse
+from app.schemas.remediation import RemediationAction, RemediationResponse
 def create_test_application(client):
     response = client.post(
         "/api/v1/applications/",
@@ -293,10 +294,28 @@ def test_investigate_incident_success(client, monkeypatch):
         ],
     )
 
+    mock_remediation = RemediationResponse(
+        summary="Inspect database connections before changing configuration.",
+        actions=[
+            RemediationAction(
+                title="Inspect active database connections",
+                description="Review active and idle database connections.",
+                risk_level="low",
+                reason="Identify connection usage before making changes.",
+                prerequisites=["Database monitoring access"],
+                rollback_plan="No changes are made during inspection.",
+                approval_required=True,
+            )
+        ],
+        requires_human_approval=True,
+        safety_notes=["Do not modify database settings without approval."],
+    )
+
     def mock_analyze(self, **kwargs):
         return {
             "log_analysis": None,
             "rca": mock_result,
+            "remediation": mock_remediation,
         }
 
     monkeypatch.setattr(
@@ -320,6 +339,14 @@ def test_investigate_incident_success(client, monkeypatch):
     assert data["summary"] == "The payment service cannot acquire database connections."
     assert len(data["findings"]) == 1
     assert len(data["recommendations"]) == 1
+
+    # Verify remediation plan was persisted and returned.
+    assert data["remediation_summary"] == mock_remediation.summary
+    assert len(data["remediation_actions"]) == 1
+    assert data["remediation_actions"][0]["title"] == "Inspect active database connections"
+    assert data["remediation_actions"][0]["approval_required"] is True
+    assert data["safety_notes"] == mock_remediation.safety_notes
+    assert data["requires_human_approval"] is True
 
     # Verify incident status changed
     incident_check = client.get(

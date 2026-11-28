@@ -1,4 +1,4 @@
-import logging
+﻿import logging
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, status
@@ -245,6 +245,7 @@ def investigate_incident(
         )
 
         ai_result = workflow_result["rca"]
+        remediation_result = workflow_result["remediation"]
 
     except Exception as exc:
         logger.exception(
@@ -283,6 +284,14 @@ def investigate_incident(
         recommendation.model_dump()
         for recommendation in ai_result.recommendations
     ]
+
+    # Save the remediation plan
+    investigation.remediation_summary = remediation_result.summary
+    investigation.remediation_actions = [
+        action.model_dump() for action in remediation_result.actions
+    ]
+    investigation.safety_notes = remediation_result.safety_notes
+    investigation.requires_human_approval = True
 
     investigation.status = "completed"
     investigation.completed_at = datetime.now(timezone.utc)
