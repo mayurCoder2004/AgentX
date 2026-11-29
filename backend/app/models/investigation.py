@@ -27,6 +27,10 @@ class Investigation(Base):
             "confidence_score IS NULL OR (confidence_score >= 0 AND confidence_score <= 100)",
             name="ck_investigations_confidence_range"
         ),
+        CheckConstraint(
+            "remediation_approval_status IN ('pending', 'approved', 'rejected')",
+            name="ck_investigations_remediation_approval_status"
+        ),
     )
 
     id = Column(Integer, primary_key=True, index=True)
@@ -54,12 +58,23 @@ class Investigation(Base):
     remediation_summary = Column(Text, nullable=True)
     remediation_actions = Column(JSON, nullable=True)
     safety_notes = Column(JSON, nullable=True)
+
     requires_human_approval = Column(
         Boolean,
         nullable=False,
         default=True,
         server_default="true",
     )
+
+    remediation_approval_status = Column(
+        String(20),
+        nullable=False,
+        default="pending",
+        server_default="pending",
+    )
+
+    remediation_approved_at = Column(DateTime(timezone=True), nullable=True)
+    remediation_rejection_reason = Column(Text, nullable=True)
 
     started_at = Column(
         DateTime(timezone=True),

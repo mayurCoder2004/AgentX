@@ -13,6 +13,7 @@ from app.models.log_entry import LogEntry
 from app.schemas.incident import IncidentCreate, IncidentResponse, IncidentStatusUpdate
 from app.schemas.investigation import InvestigationResponse
 from app.schemas.log_entry import LogEntryCreate, LogEntryResponse
+from app.schemas.remediation import RemediationRejectionRequest
 from app.workflows.investigation_workflow import InvestigationWorkflow
 
 
@@ -413,3 +414,104 @@ def update_incident_status(
         ) from exc
 
     return incident
+
+
+def get_pending_remediation_investigation(
+    investigation_id: int,
+    db: Session,
+):
+    investigation = db.query(Investigation).filter(
+        Investigation.id == investigation_id
+    ).first()
+
+    if not investigation:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Investigation not found",
+        )
+
+    if investigation.status != "completed" or not investigation.remediation_summary:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="No completed remediation plan is available",
+        )
+
+    if investigation.remediation_approval_status != "pending":
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=(
+                "Remediation plan has already been "
+                f"{investigation.remediation_approval_status}"
+            ),
+        )
+
+    return investigation
+
+
+@router.post(
+    "/investigations/{investigation_id}/approve-remediation",
+    response_model=InvestigationResponse,
+)
+def approve_remediation(
+    investigation_id: int,
+    db: Session = Depends(get_db),
+):
+    investigation = get_pending_remediation_investigation(
+        investigation_id,
+        db,
+    )
+
+    investigation.remediation_approval_status = "approved"
+    investigation.remediation_approved_at = datetime.now(timezone.utc)
+    investigation.remediation_rejection_reason = None
+
+    try:
+        db.commit()
+        db.refresh(investigation)
+
+    except SQLAlchemyError as exc:
+        db.rollback()
+        logger.exception("Failed to approve remediation plan")
+
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Failed to approve remediation plan",
+        ) from exc
+
+    return investigation
+
+
+@router.post(
+    "/investigations/{investigation_id}/reject-remediation",
+    response_model=InvestigationResponse,
+)
+def reject_remediation(
+    investigation_id: int,
+    rejection_data: RemediationRejectionRequest,
+    db: Session = Depends(get_db),
+):
+    investigation = get_pending_remediation_investigation(
+        investigation_id,
+        db,
+    )
+
+    investigation.remediation_approval_status = "rejected"
+    investigation.remediation_approved_at = None
+    investigation.remediation_rejection_reason = (
+        rejection_data.rejection_reason
+    )
+
+    try:
+        db.commit()
+        db.refresh(investigation)
+
+    except SQLAlchemyError as exc:
+        db.rollback()
+        logger.exception("Failed to reject remediation plan")
+
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Failed to reject remediation plan",
+        ) from exc
+
+    return investigation

@@ -26,6 +26,10 @@ class InvestigationResponse(BaseModel):
     safety_notes: list[str] | None = None
     requires_human_approval: bool = True
 
+    remediation_approval_status: str = "pending"
+    remediation_approved_at: datetime | None = None
+    remediation_rejection_reason: str | None = None
+
     started_at: datetime | None = None
     completed_at: datetime | None = None
     created_at: datetime

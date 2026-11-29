@@ -738,3 +738,161 @@ def test_update_status_for_nonexistent_incident(client):
 
     assert response.status_code == 404
     assert response.json()["detail"] == "Incident not found"
+
+def create_completed_investigation_with_remediation(client):
+    application = create_test_application(client)
+
+    incident_response = client.post(
+        f"/api/v1/applications/{application['id']}/incidents",
+        json={
+            "title": "Database connection failure",
+            "severity": "critical",
+        },
+    )
+
+    incident_id = incident_response.json()["id"]
+
+    db = client.testing_session()
+
+    investigation = Investigation(
+        incident_id=incident_id,
+        status="completed",
+        remediation_summary="Inspect database connections.",
+        remediation_actions=[
+            {
+                "title": "Inspect active connections",
+                "description": "Review database connection usage.",
+                "risk_level": "low",
+                "reason": "Identify connection exhaustion.",
+                "prerequisites": ["Database monitoring access"],
+                "rollback_plan": "No changes are made.",
+                "approval_required": True,
+            }
+        ],
+        requires_human_approval=True,
+        remediation_approval_status="pending",
+    )
+
+    db.add(investigation)
+    db.commit()
+    db.refresh(investigation)
+
+    investigation_id = investigation.id
+    db.close()
+
+    return investigation_id
+
+
+def test_approve_remediation(client):
+    investigation_id = create_completed_investigation_with_remediation(client)
+
+    response = client.post(
+        f"/api/v1/investigations/{investigation_id}/approve-remediation"
+    )
+
+    assert response.status_code == 200
+
+    data = response.json()
+
+    assert data["remediation_approval_status"] == "approved"
+    assert data["remediation_approved_at"] is not None
+    assert data["remediation_rejection_reason"] is None
+
+
+def test_reject_remediation(client):
+    investigation_id = create_completed_investigation_with_remediation(client)
+
+    response = client.post(
+        f"/api/v1/investigations/{investigation_id}/reject-remediation",
+        json={"rejection_reason": "Insufficient evidence to proceed."},
+    )
+
+    assert response.status_code == 200
+
+    data = response.json()
+
+    assert data["remediation_approval_status"] == "rejected"
+    assert data["remediation_approved_at"] is None
+    assert data["remediation_rejection_reason"] == (
+        "Insufficient evidence to proceed."
+    )
+
+
+def test_cannot_approve_remediation_twice(client):
+    investigation_id = create_completed_investigation_with_remediation(client)
+
+    first_response = client.post(
+        f"/api/v1/investigations/{investigation_id}/approve-remediation"
+    )
+
+    second_response = client.post(
+        f"/api/v1/investigations/{investigation_id}/approve-remediation"
+    )
+
+    assert first_response.status_code == 200
+    assert second_response.status_code == 409
+
+
+def test_cannot_reject_already_approved_remediation(client):
+    investigation_id = create_completed_investigation_with_remediation(client)
+
+    client.post(
+        f"/api/v1/investigations/{investigation_id}/approve-remediation"
+    )
+
+    response = client.post(
+        f"/api/v1/investigations/{investigation_id}/reject-remediation",
+        json={"rejection_reason": "Changing the previous decision."},
+    )
+
+    assert response.status_code == 409
+
+
+def test_approve_nonexistent_investigation(client):
+    response = client.post(
+        "/api/v1/investigations/999999/approve-remediation"
+    )
+
+    assert response.status_code == 404
+
+
+def test_reject_remediation_without_completed_plan(client):
+    application = create_test_application(client)
+
+    incident_response = client.post(
+        f"/api/v1/applications/{application['id']}/incidents",
+        json={"title": "Test incident", "severity": "high"},
+    )
+
+    db = client.testing_session()
+
+    investigation = Investigation(
+        incident_id=incident_response.json()["id"],
+        status="completed",
+        remediation_approval_status="pending",
+    )
+
+    db.add(investigation)
+    db.commit()
+    db.refresh(investigation)
+
+    investigation_id = investigation.id
+    db.close()
+
+    response = client.post(
+        f"/api/v1/investigations/{investigation_id}/reject-remediation",
+        json={"rejection_reason": "No remediation plan exists."},
+    )
+
+    assert response.status_code == 400
+
+
+def test_reject_remediation_with_blank_reason(client):
+    investigation_id = create_completed_investigation_with_remediation(client)
+
+    response = client.post(
+        f"/api/v1/investigations/{investigation_id}/reject-remediation",
+        json={"rejection_reason": "   "},
+    )
+
+    assert response.status_code == 422
