@@ -2,6 +2,7 @@ from fastapi import FastAPI
 
 from app.api.v1.routes.applications import router as applications_router
 from app.api.v1.routes.incidents import router as incidents_router
+from app.api.v1.routes.webhooks import router as webhooks_router
 
 app = FastAPI(
     title="AgentX API",
@@ -17,6 +18,11 @@ app.include_router(
 
 app.include_router(
     incidents_router,
+    prefix="/api/v1"
+)
+
+app.include_router(
+    webhooks_router,
     prefix="/api/v1"
 )
 
