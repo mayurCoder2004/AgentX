@@ -1,4 +1,4 @@
-﻿import pytest
+import pytest
 from unittest.mock import Mock
 
 from app.workflows.investigation_workflow import InvestigationWorkflow
@@ -29,15 +29,15 @@ def test_workflow_runs_all_agents_in_order(monkeypatch):
             return remediation_result
 
     monkeypatch.setattr(
-        "app.workflows.investigation_workflow.LogAnalysisAgent",
+        "app.workflows.nodes.LogAnalysisAgent",
         MockLogAnalysisAgent,
     )
     monkeypatch.setattr(
-        "app.workflows.investigation_workflow.RCAAgent",
+        "app.workflows.nodes.RCAAgent",
         MockRCAAgent,
     )
     monkeypatch.setattr(
-        "app.workflows.investigation_workflow.RemediationAgent",
+        "app.workflows.nodes.RemediationAgent",
         MockRemediationAgent,
     )
 
@@ -73,15 +73,15 @@ def test_workflow_stops_when_log_analysis_fails(monkeypatch):
             raise AssertionError("Remediation should not run")
 
     monkeypatch.setattr(
-        "app.workflows.investigation_workflow.LogAnalysisAgent",
+        "app.workflows.nodes.LogAnalysisAgent",
         MockLogAnalysisAgent,
     )
     monkeypatch.setattr(
-        "app.workflows.investigation_workflow.RCAAgent",
+        "app.workflows.nodes.RCAAgent",
         MockRCAAgent,
     )
     monkeypatch.setattr(
-        "app.workflows.investigation_workflow.RemediationAgent",
+        "app.workflows.nodes.RemediationAgent",
         MockRemediationAgent,
     )
 
@@ -109,15 +109,15 @@ def test_workflow_stops_when_rca_fails(monkeypatch):
             raise AssertionError("Remediation should not run")
 
     monkeypatch.setattr(
-        "app.workflows.investigation_workflow.LogAnalysisAgent",
+        "app.workflows.nodes.LogAnalysisAgent",
         MockLogAnalysisAgent,
     )
     monkeypatch.setattr(
-        "app.workflows.investigation_workflow.RCAAgent",
+        "app.workflows.nodes.RCAAgent",
         MockRCAAgent,
     )
     monkeypatch.setattr(
-        "app.workflows.investigation_workflow.RemediationAgent",
+        "app.workflows.nodes.RemediationAgent",
         MockRemediationAgent,
     )
 
@@ -145,15 +145,15 @@ def test_workflow_stops_when_remediation_fails(monkeypatch):
             raise RuntimeError("Remediation failed")
 
     monkeypatch.setattr(
-        "app.workflows.investigation_workflow.LogAnalysisAgent",
+        "app.workflows.nodes.LogAnalysisAgent",
         MockLogAnalysisAgent,
     )
     monkeypatch.setattr(
-        "app.workflows.investigation_workflow.RCAAgent",
+        "app.workflows.nodes.RCAAgent",
         MockRCAAgent,
     )
     monkeypatch.setattr(
-        "app.workflows.investigation_workflow.RemediationAgent",
+        "app.workflows.nodes.RemediationAgent",
         MockRemediationAgent,
     )
 
@@ -165,3 +165,4 @@ def test_workflow_stops_when_remediation_fails(monkeypatch):
             incident_description=None,
             logs=[],
         )
+

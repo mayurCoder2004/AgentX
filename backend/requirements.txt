@@ -8,3 +8,4 @@ python-dotenv
 alembic
 httpx
 pytest
+langgraph==1.2.25
