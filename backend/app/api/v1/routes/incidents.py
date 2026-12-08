@@ -1,4 +1,4 @@
-﻿import logging
+import logging
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, status
@@ -247,6 +247,8 @@ def investigate_incident(
 
         ai_result = workflow_result["rca"]
         remediation_result = workflow_result["remediation"]
+        routing_decision = workflow_result["routing_decision"]
+        review_reason = workflow_result["review_reason"]
 
     except Exception as exc:
         logger.exception(
@@ -286,13 +288,26 @@ def investigate_incident(
         for recommendation in ai_result.recommendations
     ]
 
-    # Save the remediation plan
-    investigation.remediation_summary = remediation_result.summary
-    investigation.remediation_actions = [
-        action.model_dump() for action in remediation_result.actions
-    ]
-    investigation.safety_notes = remediation_result.safety_notes
-    investigation.requires_human_approval = True
+    # Save remediation only when the graph selects that route
+    if routing_decision == "generate_remediation" and remediation_result is not None:
+        investigation.remediation_summary = remediation_result.summary
+        investigation.remediation_actions = [
+            action.model_dump() for action in remediation_result.actions
+        ]
+        investigation.safety_notes = remediation_result.safety_notes
+        investigation.requires_human_approval = True
+    else:
+        investigation.remediation_summary = None
+        investigation.remediation_actions = None
+        investigation.safety_notes = None
+        investigation.requires_human_approval = False
+        investigation.review_reason = review_reason
+
+        logger.info(
+            "Investigation %s requires human review: %s",
+            investigation.id,
+            review_reason,
+        )
 
     investigation.status = "completed"
     investigation.completed_at = datetime.now(timezone.utc)

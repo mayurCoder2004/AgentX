@@ -1,4 +1,4 @@
-﻿from app.models.investigation import Investigation
+from app.models.investigation import Investigation
 from app.schemas.ai_investigation import (
     InvestigationFinding,
     InvestigationRecommendation,
@@ -285,7 +285,7 @@ def test_investigate_incident_success(client, monkeypatch):
             )
         ],
         alternative_hypotheses=["Long-running database queries"],
-        missing_information=["Database connection utilization metrics"],
+        missing_information=[],
         recommendations=[
             InvestigationRecommendation(
                 action="Increase connection pool capacity",
@@ -316,6 +316,8 @@ def test_investigate_incident_success(client, monkeypatch):
             "log_analysis": None,
             "rca": mock_result,
             "remediation": mock_remediation,
+            "routing_decision": "generate_remediation",
+            "review_reason": None,
         }
 
     monkeypatch.setattr(
@@ -896,3 +898,93 @@ def test_reject_remediation_with_blank_reason(client):
     )
 
     assert response.status_code == 422
+
+
+def test_investigate_incident_requires_human_review(client, monkeypatch):
+    application = create_test_application(client)
+
+    incident_response = client.post(
+        f"/api/v1/applications/{application['id']}/incidents",
+        json={
+            "title": "Payment API failure",
+            "description": "Database connection errors",
+            "severity": "critical",
+        },
+    )
+
+    incident_id = incident_response.json()["id"]
+
+    mock_result = RCAResponse(
+        root_cause="Possible database connection exhaustion",
+        confidence_score=65,
+        summary="Available logs are insufficient to confirm the root cause.",
+        evidence=["Repeated database connection timeout"],
+        findings=[
+            InvestigationFinding(
+                finding="Database connection timeouts detected",
+                evidence="Repeated database connection timeout",
+            )
+        ],
+        alternative_hypotheses=["Database network instability"],
+        missing_information=["Database connection metrics"],
+        recommendations=[],
+    )
+
+    def mock_analyze(self, **kwargs):
+        return {
+            "log_analysis": None,
+            "rca": mock_result,
+            "remediation": None,
+            "routing_decision": "human_review",
+            "review_reason": (
+                "RCA confidence is below the required threshold: 65% "
+                "Additional information is required: Database connection metrics"
+            ),
+        }
+
+    monkeypatch.setattr(
+        "app.api.v1.routes.incidents.InvestigationWorkflow.run",
+        mock_analyze,
+    )
+
+    response = client.post(
+        f"/api/v1/incidents/{incident_id}/investigate"
+    )
+
+    assert response.status_code == 201
+
+    data = response.json()
+
+    assert data["status"] == "completed"
+    assert data["confidence_score"] == 65
+    assert data["review_reason"] is not None
+    assert "65%" in data["review_reason"]
+    assert "Database connection metrics" in data["review_reason"]
+
+    assert data["remediation_summary"] is None
+    assert data["remediation_actions"] is None
+    assert data["safety_notes"] is None
+    assert data["requires_human_approval"] is False
+
+    # Verify that the review reason was persisted in the database.
+    db = client.testing_session()
+
+    investigation = db.query(Investigation).filter(
+        Investigation.incident_id == incident_id
+    ).first()
+
+    assert investigation is not None
+    assert investigation.review_reason == data["review_reason"]
+    assert investigation.remediation_summary is None
+    assert investigation.remediation_actions is None
+
+    investigation_id = investigation.id
+    db.close()
+
+    # Verify that investigation retrieval returns the persisted reason.
+    history_response = client.get(
+        f"/api/v1/investigations/{investigation_id}"
+    )
+
+    assert history_response.status_code == 200
+    assert history_response.json()["review_reason"] == data["review_reason"]

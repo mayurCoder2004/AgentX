@@ -39,3 +39,22 @@ def remediation_node(state: InvestigationState) -> dict:
     return {
         "remediation": result,
     }
+
+
+def route_after_rca(state: InvestigationState) -> str:
+    rca_result = state["rca"]
+
+    if (
+        rca_result.confidence_score >= 70
+        and not rca_result.missing_information
+    ):
+        return "generate_remediation"
+
+    return "human_review"
+
+
+def remediation_routing_node(state: InvestigationState) -> dict:
+    return {
+        "routing_decision": "generate_remediation",
+        "review_reason": None,
+    }

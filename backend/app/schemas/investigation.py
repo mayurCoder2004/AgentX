@@ -1,4 +1,4 @@
-﻿from datetime import datetime
+from datetime import datetime
 
 from pydantic import BaseModel, ConfigDict
 
@@ -18,6 +18,7 @@ class InvestigationResponse(BaseModel):
     root_cause: str | None = None
     confidence_score: int | None = None
     summary: str | None = None
+    review_reason: str | None = None
     findings: list[InvestigationFinding] | None = None
     recommendations: list[InvestigationRecommendation] | None = None
 
