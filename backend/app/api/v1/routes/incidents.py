@@ -10,6 +10,7 @@ from app.models.application import Application
 from app.models.incident import Incident
 from app.models.investigation import Investigation
 from app.models.log_entry import LogEntry
+from app.services.investigation_memory_service import InvestigationMemoryService
 from app.schemas.incident import IncidentCreate, IncidentResponse, IncidentStatusUpdate
 from app.schemas.investigation import InvestigationResponse
 from app.schemas.log_entry import LogEntryCreate, LogEntryResponse
@@ -235,7 +236,34 @@ def investigate_incident(
         for log in logs
     ]
 
-    # 5. Run the AI investigation
+    # 5. Retrieve historical investigation context
+    historical_context = []
+
+    try:
+        memory_service = InvestigationMemoryService()
+
+        historical_context = memory_service.retrieve_recent_investigations(
+            db=db,
+            application_id=incident.application_id,
+            exclude_incident_id=incident.id,
+            limit=5,
+        )
+
+        logger.info(
+            "Retrieved %s historical investigations for incident %s",
+            len(historical_context),
+            incident_id,
+        )
+
+    except SQLAlchemyError:
+        db.rollback()
+        logger.exception(
+            "Historical memory retrieval failed for incident %s. "
+            "Continuing without historical context.",
+            incident_id,
+        )
+
+    # 6. Run the AI investigation
     try:
         workflow = InvestigationWorkflow()
 
@@ -243,6 +271,7 @@ def investigate_incident(
             incident_title=incident.title,
             incident_description=incident.description,
             logs=formatted_logs,
+            historical_context=historical_context,
         )
 
         ai_result = workflow_result["rca"]

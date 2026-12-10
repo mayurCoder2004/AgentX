@@ -10,11 +10,13 @@ class InvestigationWorkflow:
         incident_title: str,
         incident_description: str | None,
         logs: list[dict],
+        historical_context: list[dict] | None = None,
     ) -> dict:
         initial_state = {
             "incident_title": incident_title,
             "incident_description": incident_description,
             "logs": logs,
+            "historical_context": historical_context or [],
         }
 
         result = self.graph.invoke(initial_state)

@@ -5,6 +5,7 @@ class InvestigationState(TypedDict):
     incident_title: str
     incident_description: str | None
     logs: list[dict[str, Any]]
+    historical_context: NotRequired[list[dict[str, Any]]]
 
     log_analysis: NotRequired[Any]
     rca: NotRequired[Any]

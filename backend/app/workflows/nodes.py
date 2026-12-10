@@ -23,6 +23,7 @@ def rca_node(state: InvestigationState) -> dict:
         incident_description=state["incident_description"],
         logs=state["logs"],
         log_analysis=state["log_analysis"],
+        historical_context=state.get("historical_context", []),
     )
 
     return {

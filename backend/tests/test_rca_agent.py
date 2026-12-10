@@ -1,4 +1,4 @@
-﻿from unittest.mock import Mock
+from unittest.mock import Mock
 
 import pytest
 
@@ -160,3 +160,57 @@ def test_rca_agent_handles_empty_response(mock_gemini_service):
             incident_description=None,
             logs=[],
         )
+
+def test_rca_agent_uses_historical_investigation_context(
+    mock_gemini_service,
+    expected_rca_response,
+):
+    mock_gemini_service.generate_structured_response.return_value = (
+        expected_rca_response
+    )
+
+    historical_context = [
+        {
+            "incident_title": "Previous database failure",
+            "incident_description": "Payment service experienced connection failures.",
+            "incident_severity": "high",
+            "root_cause": "Database connection pool exhausted",
+            "summary": "Previous investigation identified connection exhaustion.",
+            "confidence_score": 92,
+            "findings": [
+                {"finding": "Connection pool reached its limit"}
+            ],
+            "recommendations": [
+                {"action": "Inspect database connection utilization"}
+            ],
+        }
+    ]
+
+    agent = RCAAgent()
+
+    result = agent.analyze(
+        incident_title="Current payment API failure",
+        incident_description="Payment requests are failing again.",
+        logs=[
+            {
+                "level": "ERROR",
+                "message": "Database connection timeout",
+                "source": "database.py",
+                "timestamp": "2026-12-10T10:00:00",
+            }
+        ],
+        historical_context=historical_context,
+    )
+
+    assert result == expected_rca_response
+
+    prompt = (
+        mock_gemini_service.generate_structured_response.call_args.args[0]
+    )
+
+    assert "Previous database failure" in prompt
+    assert "Database connection pool exhausted" in prompt
+    assert "92" in prompt
+    assert "Historical investigations are references, not proof" in prompt
+    assert "If historical findings conflict with current evidence" in prompt
+    assert "The original raw logs are the primary evidence." in prompt
