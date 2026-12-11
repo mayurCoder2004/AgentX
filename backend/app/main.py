@@ -1,4 +1,5 @@
 from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
 
 from app.api.v1.routes.applications import router as applications_router
 from app.api.v1.routes.incidents import router as incidents_router
@@ -8,6 +9,14 @@ app = FastAPI(
     title="AgentX API",
     description="Autonomous AI Engineering and Incident Response Platform",
     version="0.1.0",
+)
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["http://localhost:3000"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
 )
 
 # Register API routers

@@ -12,7 +12,7 @@ import app.models
 
 
 @pytest.fixture
-def client():
+def client(monkeypatch):
     # Create an isolated in-memory SQLite database
     test_engine = create_engine(
         "sqlite://",
@@ -37,6 +37,12 @@ def client():
             db.close()
 
     fastapi_app.dependency_overrides[get_db] = override_get_db
+
+    # Use the isolated SQLite database inside streaming endpoints too.
+    monkeypatch.setattr(
+        "app.api.v1.routes.incidents.SessionLocal",
+        TestingSessionLocal,
+    )
 
     try:
         with TestClient(fastapi_app) as test_client:

@@ -1,11 +1,14 @@
+import json
 import logging
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi.responses import StreamingResponse
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.db.dependencies import get_db
+from app.db.database import SessionLocal
 from app.models.application import Application
 from app.models.incident import Incident
 from app.models.investigation import Investigation
@@ -355,6 +358,210 @@ def investigate_incident(
         ) from exc
 
     return investigation
+
+
+
+@router.post(
+    "/incidents/{incident_id}/investigate/stream",
+)
+def investigate_incident_stream(
+    incident_id: int,
+    db: Session = Depends(get_db),
+):
+    incident = db.query(Incident).filter(
+        Incident.id == incident_id
+    ).first()
+
+    if not incident:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Incident not found",
+        )
+
+    logs = db.query(LogEntry).filter(
+        LogEntry.incident_id == incident_id
+    ).order_by(LogEntry.timestamp.asc()).all()
+
+    formatted_logs = [
+        {
+            "level": log.level,
+            "message": log.message,
+            "source": log.source,
+            "timestamp": log.timestamp.isoformat() if log.timestamp else None,
+        }
+        for log in logs
+    ]
+
+    historical_context = []
+
+    try:
+        historical_context = (
+            InvestigationMemoryService().retrieve_recent_investigations(
+                db=db,
+                application_id=incident.application_id,
+                exclude_incident_id=incident.id,
+                limit=5,
+            )
+        )
+    except SQLAlchemyError:
+        db.rollback()
+        logger.exception(
+            "Historical memory retrieval failed for incident %s",
+            incident_id,
+        )
+
+    investigation = Investigation(
+        incident_id=incident_id,
+        status="running",
+        started_at=datetime.now(timezone.utc),
+    )
+    incident.status = "investigating"
+    db.add(investigation)
+
+    try:
+        db.commit()
+        db.refresh(investigation)
+    except SQLAlchemyError as exc:
+        db.rollback()
+        logger.exception("Failed to create streaming investigation")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Failed to start investigation",
+        ) from exc
+
+    investigation_id = investigation.id
+    incident_title = incident.title
+    incident_description = incident.description
+
+    async def event_stream():
+        stream_db = SessionLocal()
+
+        def send_event(event_name: str, data: dict) -> str:
+            return (
+                f"event: {event_name}\n"
+                f"data: {json.dumps(data, default=str)}\n\n"
+            )
+
+        collected_state = {}
+
+        try:
+            yield send_event(
+                "started",
+                {"investigation_id": investigation_id},
+            )
+
+            workflow = InvestigationWorkflow()
+
+            async for update in workflow.stream(
+                incident_title=incident_title,
+                incident_description=incident_description,
+                logs=formatted_logs,
+                historical_context=historical_context,
+            ):
+                for node_name, node_output in update.items():
+                    collected_state.update(node_output)
+
+                    yield send_event(
+                        "progress",
+                        {
+                            "investigation_id": investigation_id,
+                            "node": node_name,
+                            "status": "completed",
+                        },
+                    )
+
+            ai_result = collected_state["rca"]
+            remediation_result = collected_state.get("remediation")
+            routing_decision = collected_state["routing_decision"]
+            review_reason = collected_state.get("review_reason")
+
+            record = stream_db.query(Investigation).filter(
+                Investigation.id == investigation_id
+            ).first()
+
+            if record is None:
+                raise RuntimeError("Investigation record not found")
+
+            record.root_cause = ai_result.root_cause
+            record.summary = ai_result.summary
+            record.confidence_score = ai_result.confidence_score
+            record.findings = [
+                finding.model_dump() for finding in ai_result.findings
+            ]
+            record.recommendations = [
+                item.model_dump() for item in ai_result.recommendations
+            ]
+
+            if (
+                routing_decision == "generate_remediation"
+                and remediation_result is not None
+            ):
+                record.remediation_summary = remediation_result.summary
+                record.remediation_actions = [
+                    action.model_dump()
+                    for action in remediation_result.actions
+                ]
+                record.safety_notes = remediation_result.safety_notes
+                record.requires_human_approval = True
+            else:
+                record.remediation_summary = None
+                record.remediation_actions = None
+                record.safety_notes = None
+                record.requires_human_approval = False
+                record.review_reason = review_reason
+
+            record.status = "completed"
+            record.completed_at = datetime.now(timezone.utc)
+            stream_db.commit()
+
+            yield send_event(
+                "completed",
+                {
+                    "investigation_id": investigation_id,
+                    "status": "completed",
+                    "routing_decision": routing_decision,
+                },
+            )
+
+        except Exception:
+            logger.exception(
+                "Streaming investigation failed for incident %s",
+                incident_id,
+            )
+            stream_db.rollback()
+
+            try:
+                record = stream_db.query(Investigation).filter(
+                    Investigation.id == investigation_id
+                ).first()
+
+                if record is not None:
+                    record.status = "failed"
+                    record.completed_at = datetime.now(timezone.utc)
+                    stream_db.commit()
+            except SQLAlchemyError:
+                stream_db.rollback()
+                logger.exception("Failed to persist streaming failure status")
+
+            yield send_event(
+                "failed",
+                {
+                    "investigation_id": investigation_id,
+                    "message": "Investigation failed. Please try again later.",
+                },
+            )
+        finally:
+            stream_db.close()
+
+    return StreamingResponse(
+        event_stream(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        },
+    )
 
 @router.get(
     "/incidents/{incident_id}/investigations",

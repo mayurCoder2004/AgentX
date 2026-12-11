@@ -300,3 +300,56 @@ def test_route_after_rca_boundary_conditions(
     result = route_after_rca({"rca": rca_result})
 
     assert result == expected_route
+
+def test_workflow_stream_emits_node_updates(monkeypatch):
+    import asyncio
+
+    class MockLogAnalysisAgent:
+        def analyze(self, logs):
+            return Mock(name="log_analysis_result")
+
+    class MockRCAAgent:
+        def analyze(self, **kwargs):
+            result = Mock(name="rca_result")
+            result.confidence_score = 90
+            result.missing_information = []
+            return result
+
+    class MockRemediationAgent:
+        def generate_plan(self, **kwargs):
+            return Mock(name="remediation_result")
+
+    monkeypatch.setattr(
+        "app.workflows.nodes.LogAnalysisAgent",
+        MockLogAnalysisAgent,
+    )
+    monkeypatch.setattr(
+        "app.workflows.nodes.RCAAgent",
+        MockRCAAgent,
+    )
+    monkeypatch.setattr(
+        "app.workflows.nodes.RemediationAgent",
+        MockRemediationAgent,
+    )
+
+    async def collect_updates():
+        workflow = InvestigationWorkflow()
+        updates = []
+
+        async for update in workflow.stream(
+            incident_title="Test incident",
+            incident_description="Testing workflow streaming",
+            logs=[{"level": "ERROR", "message": "Database timeout"}],
+        ):
+            updates.extend(update.keys())
+
+        return updates
+
+    updates = asyncio.run(collect_updates())
+
+    assert updates == [
+        "log_analysis",
+        "rca",
+        "remediation_routing",
+        "remediation",
+    ]

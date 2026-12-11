@@ -988,3 +988,153 @@ def test_investigate_incident_requires_human_review(client, monkeypatch):
 
     assert history_response.status_code == 200
     assert history_response.json()["review_reason"] == data["review_reason"]
+
+def test_streaming_investigation_success(client, monkeypatch):
+    from app.workflows.investigation_workflow import InvestigationWorkflow
+
+    application = create_test_application(client)
+
+    incident_response = client.post(
+        f"/api/v1/applications/{application['id']}/incidents",
+        json={
+            "title": "Database connection failure",
+            "severity": "critical",
+        },
+    )
+    incident_id = incident_response.json()["id"]
+
+    rca_result = RCAResponse(
+        root_cause="Database connection pool exhausted",
+        confidence_score=90,
+        summary="Database connections were exhausted.",
+        evidence=["Connection timeout in logs"],
+        findings=[
+            InvestigationFinding(
+                finding="Connection pool exhausted",
+                evidence="Connection timeout in logs",
+            )
+        ],
+        alternative_hypotheses=[],
+        missing_information=[],
+        recommendations=[
+            InvestigationRecommendation(
+                action="Increase connection pool capacity",
+                reason="Current capacity is insufficient.",
+            )
+        ],
+    )
+
+    remediation_result = RemediationResponse(
+        summary="Restore database connection capacity.",
+        actions=[
+            RemediationAction(
+                title="Increase connection pool",
+                description="Increase the configured connection pool size.",
+                risk_level="medium",
+                reason="Reduce connection exhaustion.",
+                prerequisites=["Review database capacity"],
+                rollback_plan="Restore the previous pool size.",
+                approval_required=True,
+            )
+        ],
+        requires_human_approval=True,
+        safety_notes=["Requires human approval."],
+    )
+
+    async def mock_stream(self, **kwargs):
+        yield {"log_analysis": {"log_analysis": {"summary": "Logs analyzed"}}}
+        yield {"rca": {"rca": rca_result}}
+        yield {
+            "remediation_routing": {
+                "routing_decision": "generate_remediation",
+                "review_reason": None,
+            }
+        }
+        yield {"remediation": {"remediation": remediation_result}}
+
+    monkeypatch.setattr(
+        InvestigationWorkflow,
+        "stream",
+        mock_stream,
+    )
+
+    response = client.post(
+        f"/api/v1/incidents/{incident_id}/investigate/stream",
+    )
+
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("text/event-stream")
+    assert "event: started" in response.text
+    assert '"node": "log_analysis"' in response.text
+    assert '"node": "rca"' in response.text
+    assert '"node": "remediation"' in response.text
+    assert "event: completed" in response.text
+
+    db = client.testing_session()
+    try:
+        investigation = db.query(Investigation).filter(
+            Investigation.incident_id == incident_id
+        ).one()
+
+        assert investigation.status == "completed"
+        assert investigation.root_cause == rca_result.root_cause
+        assert investigation.confidence_score == 90
+        assert investigation.remediation_summary == remediation_result.summary
+        assert investigation.requires_human_approval is True
+        assert investigation.completed_at is not None
+    finally:
+        db.close()
+
+
+def test_streaming_investigation_not_found(client):
+    response = client.post(
+        "/api/v1/incidents/999/investigate/stream",
+    )
+
+    assert response.status_code == 404
+    assert response.json()["detail"] == "Incident not found"
+
+
+def test_streaming_investigation_failure(client, monkeypatch):
+    from app.workflows.investigation_workflow import InvestigationWorkflow
+
+    application = create_test_application(client)
+
+    incident_response = client.post(
+        f"/api/v1/applications/{application['id']}/incidents",
+        json={
+            "title": "Database connection failure",
+            "severity": "critical",
+        },
+    )
+    incident_id = incident_response.json()["id"]
+
+    async def failing_stream(self, **kwargs):
+        raise RuntimeError("Simulated workflow failure")
+        yield {}
+
+    monkeypatch.setattr(
+        InvestigationWorkflow,
+        "stream",
+        failing_stream,
+    )
+
+    response = client.post(
+        f"/api/v1/incidents/{incident_id}/investigate/stream",
+    )
+
+    assert response.status_code == 200
+    assert "event: started" in response.text
+    assert "event: failed" in response.text
+    assert "Investigation failed" in response.text
+
+    db = client.testing_session()
+    try:
+        investigation = db.query(Investigation).filter(
+            Investigation.incident_id == incident_id
+        ).one()
+
+        assert investigation.status == "failed"
+        assert investigation.completed_at is not None
+    finally:
+        db.close()
